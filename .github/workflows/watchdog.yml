@@ -4,6 +4,12 @@ permissions:
   contents: write
 
 on:
+  push:
+    paths:
+      - "watchdog.py"
+      - "delivery_guard.py"
+      - ".github/workflows/watchdog.yml"
+      - ".github/workflows/notify.yml"
   workflow_dispatch:
     inputs:
       test_alert:
@@ -14,7 +20,16 @@ on:
 concurrency: watchdog
 
 jobs:
+  validate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate notification modules
+        run: python -m py_compile watchdog.py delivery_guard.py
+
   watch:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
