@@ -1,6 +1,7 @@
 name: Watchdog
 
 permissions:
+  actions: read
   contents: write
 
 on:
