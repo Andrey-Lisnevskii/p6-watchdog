@@ -56,7 +56,8 @@ def gh(path, raw=False):
 
 def tg(method, **params):
     last = None
-    for attempt in range(4):  # обрывы соединения с Telegram бывают разовыми
+    attempts = 1 if method == "sendMessage" else 4
+    for attempt in range(attempts):
         try:
             return http(f"https://api.telegram.org/bot{TOKEN}/{method}",
                         {"Content-Type": "application/json"}, json.dumps(params).encode())
@@ -64,7 +65,8 @@ def tg(method, **params):
             raise
         except Exception as e:
             last = e
-            time.sleep(2 * (attempt + 1))
+            if attempt + 1 < attempts:
+                time.sleep(2 * (attempt + 1))
     raise last
 
 
@@ -92,33 +94,54 @@ def bitrix_dialog():
 
 
 def send_bitrix(text, html=False):
-    bots = bitrix_call("imbot.bot.list", {"CLIENT_ID": BITRIX_CLIENT_ID}) or {}
-    bot = next((int(b["ID"]) for b in (bots.values() if isinstance(bots, dict) else bots)
-                if str(b.get("CODE")) == BITRIX_BOT_CODE), None)
-    if bot is None:
-        raise RuntimeError("бот «Helper for 1St» не найден в Битрикс24 (его регистрирует агент)")
+    from delivery_guard import daily_delivery_key, reserve_delivery, finish_delivery
+    dialog = bitrix_dialog()
     if html:
         text = re.sub(r"</?b>", lambda m: "[/b]" if m.group(0).startswith("</") else "[b]", text)
         text = re.sub(r"<[^>]+>", "", text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    print("Битрикс24: адресат", bitrix_dialog(), "бот", bot)
-    res = bitrix_call("imbot.message.add", {"BOT_ID": bot, "CLIENT_ID": BITRIX_CLIENT_ID,
-                                      "DIALOG_ID": bitrix_dialog(), "MESSAGE": text, "URL_PREVIEW": "N"})
-    print("Битрикс24: ответ", res)
+    key = daily_delivery_key("bitrix", dialog, text)
+    if not reserve_delivery(key, "bitrix", dialog, text[:100]):
+        print("Битрикс24: такое уведомление уже зарезервировано — повтор запрещён")
+        return
+    try:
+        bots = bitrix_call("imbot.bot.list", {"CLIENT_ID": BITRIX_CLIENT_ID}) or {}
+        bot = next((int(b["ID"]) for b in (bots.values() if isinstance(bots, dict) else bots)
+                    if str(b.get("CODE")) == BITRIX_BOT_CODE), None)
+        if bot is None:
+            raise RuntimeError("бот не найден")
+        print("Битрикс24: адресат", dialog, "бот", bot)
+        res = bitrix_call("imbot.message.add", {"BOT_ID": bot, "CLIENT_ID": BITRIX_CLIENT_ID,
+                                                "DIALOG_ID": dialog, "MESSAGE": text, "URL_PREVIEW": "N"})
+        print("Битрикс24: ответ", res)
+        finish_delivery(key, "SENT")
+    except Exception as e:
+        finish_delivery(key, "UNKNOWN", str(e))
+        raise
 
 
 def notify(text, html=False):
-    """Битрикс24; если не настроен или не ответил — запасной канал Telegram."""
+    """Отправка без автоматического переключения канала при неопределённом результате."""
     if BITRIX:
         try:
             send_bitrix(text, html)
             return
         except Exception as e:
-            print(f"Битрикс24: не отправлено: {e}")
-            if not (TOKEN and ALERT_CHAT):
-                raise
-            text = "(Битрикс24 недоступен: " + str(e)[:150] + ")\n\n" + text
-    kw = {"parse_mode": "HTML"} if html else {"disable_web_page_preview": True}
-    tg("sendMessage", chat_id=ALERT_CHAT, text=text, **kw)
+            # При таймауте Bitrix сообщение могло быть принято. Telegram fallback создавал бы дубль.
+            raise RuntimeError("Результат Bitrix24 не подтверждён; резервный канал отключён во избежание дубля.") from e
+    if not (TOKEN and ALERT_CHAT):
+        raise RuntimeError("Не настроен ни Bitrix24, ни Telegram для тревог")
+    from delivery_guard import daily_delivery_key, reserve_delivery, finish_delivery
+    key = daily_delivery_key("telegram", ALERT_CHAT, text)
+    if not reserve_delivery(key, "telegram", ALERT_CHAT, text[:100]):
+        print("Telegram: такое уведомление уже зарезервировано — повтор запрещён")
+        return
+    try:
+        tg("sendMessage", chat_id=ALERT_CHAT, text=text,
+           **({"parse_mode": "HTML"} if html else {"disable_web_page_preview": True}))
+        finish_delivery(key, "SENT")
+    except Exception as e:
+        finish_delivery(key, "UNKNOWN", str(e))
+        raise
 
 
 def is_workday(now):
