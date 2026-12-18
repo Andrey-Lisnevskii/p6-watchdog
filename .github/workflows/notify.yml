@@ -1,5 +1,8 @@
 name: Notify
 
+permissions:
+  contents: write
+
 # Отправляет произвольный текст в личный чат (ALERT_CHAT_ID) от имени бота.
 # Запускается вручную или по API (workflow_dispatch) — например, задачей «Скорость закупки».
 
@@ -15,13 +18,36 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
-      - name: Send message
+      - name: Send message once
+        shell: python
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALERT_CHAT_ID: ${{ secrets.ALERT_CHAT_ID }}
           MESSAGE: ${{ inputs.text }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
-          curl -sS --fail-with-body \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${ALERT_CHAT_ID}" \
-            --data-urlencode "text=${MESSAGE:0:3500}" > /dev/null
+          import json, os, sys, urllib.request, urllib.error
+          from delivery_guard import delivery_key, reserve_delivery, finish_delivery
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = os.environ["ALERT_CHAT_ID"]
+          message = os.environ["MESSAGE"][:3500]
+          key = delivery_key("telegram-manual", chat, os.environ["GITHUB_RUN_ID"] + "|" + message)
+          if not reserve_delivery(key, "telegram-manual", chat, message[:100]):
+              print("This workflow run was already reserved; duplicate send blocked.")
+              sys.exit(0)
+          req = urllib.request.Request(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              data=json.dumps({"chat_id": chat, "text": message}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  result = json.load(response)
+              if not result.get("ok"):
+                  raise RuntimeError(str(result))
+              finish_delivery(key, "SENT")
+          except Exception as exc:
+              finish_delivery(key, "UNKNOWN", str(exc))
+              raise
