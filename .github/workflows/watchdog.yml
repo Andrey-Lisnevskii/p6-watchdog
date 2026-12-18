@@ -26,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate notification modules and durable ledger
+        shell: python
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
