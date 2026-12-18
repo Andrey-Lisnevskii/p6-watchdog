@@ -30,7 +30,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          import os, py_compile
+          import os, py_compile, sys
+          sys.path.insert(0, os.getcwd())
           py_compile.compile("watchdog.py", doraise=True)
           py_compile.compile("delivery_guard.py", doraise=True)
           from delivery_guard import delivery_key, reserve_delivery, finish_delivery
