@@ -18,7 +18,9 @@ on:
         type: boolean
         default: false
 
-concurrency: watchdog
+concurrency:
+  group: ${{ github.event_name == 'push' && format('watchdog-validation-{0}', github.sha) || 'watchdog' }}
+  cancel-in-progress: false
 
 jobs:
   validate:
