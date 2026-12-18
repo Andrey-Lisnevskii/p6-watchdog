@@ -210,31 +210,45 @@ MAX_NEW_TIMINGS = 300  # не больше стольких новых запр�
 
 
 def _run_billed_minutes(repo, r, budget):
-    """Оплачиваемые минуты одного завершённого запуска: по данным GitHub (каждый облачный job округляется
-    вверх до минуты, запуски на своём компьютере — 0). Без запроса — оценка по длительности запуска."""
+    """Оплачиваемые минуты GitHub-hosted jobs. Self-hosted jobs не тарифицируются.
+    Каждый job округляется отдельно; Windows ×2, macOS ×10, Linux ×1."""
     key = f"{repo}#{r['id']}"
     if key in BILLED:
         return BILLED[key]
-    if budget[0] > 0:
-        budget[0] -= 1
-        try:
-            t = gh(f"/repos/{repo}/actions/runs/{r['id']}/timing")
-            billable = t.get("billable")
-            if billable is not None:
-                # GitHub больше не отдаёт длительность в billable (там 0), но по нему видно, где шёл запуск:
-                # облачные job перечислены (UBUNTU/WINDOWS/MACOS), запуски на своём компьютере — нет.
-                cloud_jobs = sum(len(v.get("job_runs") or []) or int(v.get("jobs") or 0) for v in billable.values())
-                if cloud_jobs == 0:
-                    mins = 0
-                else:
-                    ms = int(t.get("run_duration_ms") or 0)
-                    mins = max(cloud_jobs, -(-ms // 60000))
-                BILLED[key] = mins
-                return mins
-        except Exception as e:
-            print(f"минуты: timing {key}: {e}")
-    sec = (parse(r["updated_at"]) - parse(r["run_started_at"])).total_seconds()
-    return max(1, -(-int(sec) // 60))
+    if budget[0] <= 0:
+        minutes_used.unknown.append(key)
+        return 0
+    budget[0] -= 1
+    try:
+        data = gh(f"/repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100")
+        jobs = data.get("jobs", [])
+        if data.get("total_count", len(jobs)) > len(jobs):
+            minutes_used.unknown.append(key + " (jobs pagination)")
+            return 0
+        mins = 0
+        for job in jobs:
+            if job.get("status") != "completed" or not job.get("started_at") or not job.get("completed_at"):
+                continue
+            labels = [str(x).lower() for x in job.get("labels", [])]
+            if "self-hosted" in labels:
+                continue
+            if any("macos" in x or "mac-os" in x for x in labels):
+                multiplier = 10
+            elif any("windows" in x for x in labels):
+                multiplier = 2
+            elif any("ubuntu" in x or "linux" in x for x in labels):
+                multiplier = 1
+            else:
+                minutes_used.unknown.append(key + " (unknown runner labels)")
+                continue
+            seconds = max(0, (parse(job["completed_at"]) - parse(job["started_at"])).total_seconds())
+            mins += max(1, int((seconds + 59) // 60)) * multiplier
+        BILLED[key] = mins
+        return mins
+    except Exception as e:
+        minutes_used.unknown.append(key)
+        print(f"минуты: не удалось определить runner для {key}: {e}")
+        return 0
 
 
 def minutes_used(now_utc):
@@ -247,6 +261,7 @@ def minutes_used(now_utc):
     minutes_used.by_day = {}
     minutes_used.by_repo = {}
     minutes_used.no_access = []
+    minutes_used.unknown = []
     budget = [MAX_NEW_TIMINGS]
     for repo in MINUTES_REPOS:
         try:
@@ -309,7 +324,9 @@ def minutes_line(now_utc, now):
             f"За месяц: ~{fmt(used)} из плана {fmt(plan)} ({month_pct}%), прогноз ~{fmt(forecast)}"
             f"{' — выше плана' if forecast > plan else ''}"
             + (f"\n⚠️ Нет доступа к {', '.join(getattr(minutes_used, 'no_access', []))} — минуты там не учтены"
-               if getattr(minutes_used, "no_access", []) else ""))
+               if getattr(minutes_used, "no_access", []) else "")
+            + (f"\n⚠️ Не удалось определить runner у {len(getattr(minutes_used, 'unknown', []))} запусков — они не включены в сумму"
+               if getattr(minutes_used, "unknown", []) else ""))
 
 
 def check_minutes(now_utc):
@@ -323,7 +340,7 @@ def check_minutes(now_utc):
     print(f"минуты Actions: израсходовано ~{used}, осталось ~{left} из {quota}")
     if left < MIN_LEFT_ALERT:
         return {"minutes": (f"Бесплатные минуты GitHub Actions почти закончились: осталось около {max(left, 0)} "
-                            f"из {quota} (оценка по длительности запусков). Агент остановится, когда лимит кончится. "
+                            f"из {quota} (расчёт по фактическим GitHub-hosted jobs). Агент остановится, когда лимит кончится. "
                             f"Реже запускайте агента или проверьте https://github.com/settings/billing/summary")}
     return {}
 
@@ -559,7 +576,7 @@ def main():
     now = now_utc.astimezone(MSK)
     try:  # кэш посчитанных минут по запускам (до подсчёта минут)
         _st = json.load(open(STATE_FILE))
-        if _st.get("billed_month") == now.strftime("%Y-%m") + "/v2":
+        if _st.get("billed_month") == now.strftime("%Y-%m") + "/v3":
             BILLED.update(_st.get("billed", {}))
     except Exception:
         pass
@@ -626,7 +643,7 @@ def main():
     if summary:
         notify(summary, html=True)
         print("сводка отправлена:", summary.replace("\n", " | ")[:400])
-    state["billed"], state["billed_month"] = BILLED, datetime.now(MSK).strftime("%Y-%m") + "/v2"
+    state["billed"], state["billed_month"] = BILLED, datetime.now(MSK).strftime("%Y-%m") + "/v3"
     json.dump(state, open(STATE_FILE, "w"), ensure_ascii=False)
     if os.environ.get("TEST_ALERT"):
         notify("Страж: тестовое сообщение. Канал тревог работает.")
