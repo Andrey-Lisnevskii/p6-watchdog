@@ -1,6 +1,7 @@
 name: Notify
 
 permissions:
+  actions: read
   contents: write
 
 # Отправляет произвольный текст в личный чат (ALERT_CHAT_ID) от имени бота.
