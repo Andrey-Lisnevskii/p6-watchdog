@@ -34,7 +34,8 @@ jobs:
           sys.path.insert(0, os.getcwd())
           py_compile.compile("watchdog.py", doraise=True)
           py_compile.compile("delivery_guard.py", doraise=True)
-          from delivery_guard import delivery_key, reserve_delivery, finish_delivery
+          from delivery_guard import delivery_key, delivery_date, reserve_delivery, finish_delivery
+          print("Original workflow date:", delivery_date())
           key = delivery_key("self-test", "watchdog-workflow", os.environ["GITHUB_SHA"])
           first = reserve_delivery(key, "self-test", "watchdog-workflow", "ledger API validation")
           second = reserve_delivery(key, "self-test", "watchdog-workflow", "duplicate validation")
