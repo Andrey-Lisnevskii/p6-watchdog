@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone, timedelta
@@ -64,15 +65,25 @@ def reserve_delivery(key, channel, destination, description=""):
     payload = {"message": "Reserve outbound delivery " + key[:12],
                "content": base64.b64encode(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()).decode(),
                "branch": branch}
-    try:
-        _request("PUT", url, token, payload)
-        return True
-    except urllib.error.HTTPError as exc:
-        if exc.code in (409, 422):
-            return False
-        raise RuntimeError(f"Не удалось зарезервировать отправку (GitHub HTTP {exc.code}); отправка запрещена.") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Не удалось подтвердить резервирование ({exc}); отправка запрещена.") from exc
+    for attempt in range(3):
+        try:
+            _request("PUT", url, token, payload)
+            return True
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (409, 422):
+                raise RuntimeError(f"Не удалось зарезервировать отправку (GitHub HTTP {exc.code}); отправка запрещена.") from exc
+            # 409 can also be a concurrent commit to another ledger file; only an existing exact path is a duplicate.
+            try:
+                _request("GET", url + "?ref=" + branch, token)
+                return False
+            except urllib.error.HTTPError as check:
+                if check.code == 404 and attempt < 2:
+                    time.sleep(0.25 * (attempt + 1))
+                    continue
+                raise RuntimeError(f"Не удалось проверить резервирование (GitHub HTTP {check.code}); отправка запрещена.") from check
+        except Exception as exc:
+            raise RuntimeError(f"Не удалось подтвердить резервирование отправки ({exc}); отправка запрещена.") from exc
+    raise RuntimeError("Не удалось зарезервировать отправку после конфликтов GitHub; отправка запрещена.")
 
 
 def finish_delivery(key, status, detail=""):
