@@ -18,6 +18,7 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Send message once
         shell: python
         env:
