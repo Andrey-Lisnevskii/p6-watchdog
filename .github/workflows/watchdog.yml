@@ -1,5 +1,8 @@
 name: Watchdog
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +26,7 @@ jobs:
       - run: python watchdog.py
         env:
           PYTHONUNBUFFERED: "1"
+          GITHUB_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ secrets.GH_READ_TOKEN }}
           BITRIX_WEBHOOK: ${{ secrets.BITRIX_WEBHOOK }}
           BITRIX_ALERT_DIALOG: ${{ secrets.BITRIX_ALERT_DIALOG }}
