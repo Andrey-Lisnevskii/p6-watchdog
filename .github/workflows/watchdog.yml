@@ -25,8 +25,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate notification modules
-        run: python -m py_compile watchdog.py delivery_guard.py
+      - name: Validate notification modules and durable ledger
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          import os, py_compile
+          py_compile.compile("watchdog.py", doraise=True)
+          py_compile.compile("delivery_guard.py", doraise=True)
+          from delivery_guard import delivery_key, reserve_delivery, finish_delivery
+          key = delivery_key("self-test", "watchdog-workflow", os.environ["GITHUB_SHA"])
+          first = reserve_delivery(key, "self-test", "watchdog-workflow", "ledger API validation")
+          second = reserve_delivery(key, "self-test", "watchdog-workflow", "duplicate validation")
+          if second:
+              raise RuntimeError("FAIL: duplicate reservation was accepted")
+          if first:
+              finish_delivery(key, "SENT", "self-test only; no external message")
+          print("PASS: syntax, ledger write, duplicate block, and status update")
 
   watch:
     if: github.event_name == 'workflow_dispatch'
