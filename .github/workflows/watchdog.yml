@@ -64,6 +64,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ secrets.GH_READ_TOKEN }}
           BITRIX_WEBHOOK: ${{ secrets.BITRIX_WEBHOOK }}
+          BITRIX_BOT_TOKEN: ${{ secrets.BITRIX_BOT_TOKEN }}
           BITRIX_ALERT_DIALOG: ${{ secrets.BITRIX_ALERT_DIALOG }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALERT_CHAT_ID: ${{ secrets.ALERT_CHAT_ID }}
