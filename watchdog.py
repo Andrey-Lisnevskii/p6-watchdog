@@ -204,7 +204,7 @@ def check_telegram_in_log(run):
 
 # Репозитории, чьи запуски тратят минуты аккаунта (публичные GitHub не тарифицирует и они пропускаются сами).
 MINUTES_REPOS = [r.strip() for r in os.environ.get(
-    "MINUTES_REPOS", "Andrey-Lisnevskii/p6-reminder,Andrey-Lisnevskii/1St-Original").split(",") if r.strip()]
+    "MINUTES_REPOS", "Andrey-Lisnevskii/p6-reminder,Andrey-Lisnevskii/1St-Original,Andrey-Lisnevskii/p6-watchdog").split(",") if r.strip()]
 BILLED = {}          # "repo#run_id" -> оплачиваемые минуты завершённого запуска (кэш в state.json)
 MAX_NEW_TIMINGS = 300  # не больше стольких новых запросов за один проход стража
 
