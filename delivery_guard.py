@@ -5,8 +5,7 @@ import json
 import os
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timezone, timedelta
 
 
 def delivery_key(channel, destination, stable_identity):
@@ -15,7 +14,7 @@ def delivery_key(channel, destination, stable_identity):
 
 
 def daily_delivery_key(channel, destination, message):
-    day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+    day = (datetime.now(timezone.utc) + timedelta(hours=3)).date().isoformat()
     return delivery_key(channel, destination, day + "\\0" + str(message))
 
 
