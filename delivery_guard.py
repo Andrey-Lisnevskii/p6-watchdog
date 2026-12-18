@@ -13,9 +13,19 @@ def delivery_key(channel, destination, stable_identity):
     return hashlib.sha256(raw).hexdigest()
 
 
+def delivery_date():
+    """Moscow date of the original GitHub workflow run, not the delayed runner execution date."""
+    repo, token, _branch = _config()
+    run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    if not run_id:
+        raise RuntimeError("Нет GITHUB_RUN_ID: невозможно безопасно определить дату задания.")
+    data = _request("GET", f"https://api.github.com/repos/{repo}/actions/runs/{run_id}", token)
+    created = datetime.fromisoformat(str(data["created_at"]).replace("Z", "+00:00"))
+    return (created.astimezone(timezone.utc) + timedelta(hours=3)).date().isoformat()
+
+
 def daily_delivery_key(channel, destination, message):
-    day = (datetime.now(timezone.utc) + timedelta(hours=3)).date().isoformat()
-    return delivery_key(channel, destination, day + "\\0" + str(message))
+    return delivery_key(channel, destination, delivery_date() + "\\0" + str(message))
 
 
 def _config():
