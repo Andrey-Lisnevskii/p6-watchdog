@@ -3,9 +3,9 @@
 Только читает: статус запусков через GitHub API и состояние бота через Telegram API.
 Тревоги шлёт в личный чат (ALERT_CHAT_ID). В чат отдела ничего не отправляется.
 
-Секреты: GH_READ_TOKEN, BITRIX_WEBHOOK (тревоги и сводка идут в Битрикс24 личным сообщением
-от бота «Helper for 1St» владельцу вебхука; другой адресат — BITRIX_ALERT_DIALOG, id пользователя
-или chatNNN). TELEGRAM_BOT_TOKEN и ALERT_CHAT_ID — запасной канал, если Битрикс не настроен или не отвечает.
+Секреты: GH_READ_TOKEN, BITRIX_WEBHOOK и BITRIX_BOT_TOKEN (тревоги и сводка идут в Битрикс24
+от бота «Спросите Андрея» v2; адресат — BITRIX_ALERT_DIALOG). TELEGRAM_BOT_TOKEN и ALERT_CHAT_ID
+используются только если Битрикс не настроен.
 """
 import io
 import json
@@ -36,8 +36,7 @@ TG_ERROR_MARKERS = ("Telegram вернул ошибку", "Telegram отклон
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALERT_CHAT = os.environ.get("ALERT_CHAT_ID", "")
 BITRIX = os.environ.get("BITRIX_WEBHOOK", "").strip().rstrip("/")
-BITRIX_BOT_CODE = "helper_for_1st"
-BITRIX_CLIENT_ID = "p6reminder_helper_for_1st"  # как у агента: бот один и тот же
+BITRIX_BOT_CODE = "helper_for_1st_v2"
 GH = os.environ["GH_READ_TOKEN"]
 
 
@@ -104,14 +103,21 @@ def send_bitrix(text, html=False):
         print("Битрикс24: такое уведомление уже зарезервировано — повтор запрещён")
         return
     try:
-        bots = bitrix_call("imbot.bot.list", {"CLIENT_ID": BITRIX_CLIENT_ID}) or {}
-        bot = next((int(b["ID"]) for b in (bots.values() if isinstance(bots, dict) else bots)
-                    if str(b.get("CODE")) == BITRIX_BOT_CODE), None)
-        if bot is None:
-            raise RuntimeError("бот не найден")
-        print("Битрикс24: адресат", dialog, "бот", bot)
-        res = bitrix_call("imbot.message.add", {"BOT_ID": bot, "CLIENT_ID": BITRIX_CLIENT_ID,
-                                                "DIALOG_ID": dialog, "MESSAGE": text, "URL_PREVIEW": "N"})
+        token = os.environ.get("BITRIX_BOT_TOKEN", "").strip()
+        if not token:
+            raise RuntimeError("Не задан BITRIX_BOT_TOKEN для бота «Спросите Андрея»")
+        bots = bitrix_call("imbot.v2.Bot.list", {"botToken": token, "limit": 0}) or {}
+        bot_data = next((b for b in bots.get("bots", []) if b.get("code") == BITRIX_BOT_CODE), None)
+        bot = int(bot_data.get("id") or 0) if bot_data else 0
+        if not bot:
+            raise RuntimeError("Бот «Спросите Андрея» (helper_for_1st_v2) не найден по BITRIX_BOT_TOKEN")
+        print("Битрикс24: адресат", dialog, "бот", bot, "Спросите Андрея")
+        res = bitrix_call("imbot.v2.Chat.Message.send", {
+            "botId": bot,
+            "botToken": token,
+            "dialogId": dialog,
+            "fields": {"message": text},
+        })
         print("Битрикс24: ответ", res)
         finish_delivery(key, "SENT")
     except Exception as e:
