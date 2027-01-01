@@ -63,6 +63,8 @@ jobs:
           GH_READ_TOKEN: ""
         run: |
           import os
+          import sys
+          sys.path.insert(0, os.getcwd())
           from datetime import datetime
           from watchdog import MSK, is_workday
           now = datetime.now(MSK)
