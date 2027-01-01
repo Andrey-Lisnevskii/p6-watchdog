@@ -8,6 +8,7 @@ on:
   push:
     paths:
       - "watchdog.py"
+      - "test_watchdog_calendar.py"
       - "delivery_guard.py"
       - ".github/workflows/watchdog.yml"
       - ".github/workflows/notify.yml"
@@ -28,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test calendar and holiday skip
+        run: python -m unittest -v test_watchdog_calendar
       - name: Validate notification modules and durable ledger
         shell: python
         env:
@@ -53,12 +56,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check Moscow workday
+        id: calendar
+        shell: python
+        env:
+          GH_READ_TOKEN: ""
+        run: |
+          import os
+          from datetime import datetime
+          from watchdog import MSK, is_workday
+          now = datetime.now(MSK)
+          workday = is_workday(now)
+          print(f"{now:%Y-%m-%d %H:%M} MSK: workday={workday}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"workday={str(workday).lower()}\n")
       - uses: actions/cache/restore@v4
+        if: steps.calendar.outputs.workday == 'true'
         with:
           path: state.json
           key: watchdog-state-none
           restore-keys: watchdog-state-
       - run: python watchdog.py
+        if: steps.calendar.outputs.workday == 'true'
         env:
           PYTHONUNBUFFERED: "1"
           GITHUB_TOKEN: ${{ github.token }}
@@ -70,7 +89,7 @@ jobs:
           ALERT_CHAT_ID: ${{ secrets.ALERT_CHAT_ID }}
           TEST_ALERT: ${{ inputs.test_alert && '1' || '' }}
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.calendar.outputs.workday == 'true'
         with:
           path: state.json
           key: watchdog-state-${{ github.run_id }}

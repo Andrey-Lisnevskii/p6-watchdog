@@ -150,26 +150,38 @@ def notify(text, html=False):
         raise
 
 
+# Пятидневная неделя, ст. 112 ТК РФ и постановление Правительства РФ
+# от 17.09.2026 № 1187 (publication.pravo.gov.ru/document/0001202609180037).
+# Календарь 2027 локальный: не зависит от доступности isdayoff.ru.
+NONWORK_2027 = {
+    (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8),
+    (2, 22), (2, 23), (3, 8), (5, 1), (5, 3), (5, 9), (5, 10),
+    (6, 12), (6, 14), (11, 4), (11, 5), (12, 31),
+}
+WORK_2027 = {(2, 20)}
+
+
 def is_workday(now):
-    if now.weekday() >= 5:
+    # Переданная дата без часового пояса считается московской.
+    now = now.astimezone(MSK) if now.tzinfo is not None else now
+    if now.year == 2027:
+        day = (now.month, now.day)
+        return day in WORK_2027 or (now.weekday() < 5 and day not in NONWORK_2027)
+    # Для остальных лет признаём только подтверждённые рабочие дни API:
+    # 0 — рабочий, 2 — сокращённый. Ошибки и неизвестные коды не разрешают запуск.
+    try:
+        code = http(f"https://isdayoff.ru/{now:%Y%m%d}", raw=True).decode().strip()
+        if code not in ("0", "1", "2"):
+            print(f"Календарь РФ: неизвестный ответ для {now:%Y-%m-%d}; пропуск")
+        return code in ("0", "2")
+    except Exception as e:
+        print(f"Календарь РФ недоступен ({type(e).__name__}); пропуск")
         return False
-    try:  # производственный календарь: 1 — выходной
-        return http(f"https://isdayoff.ru/{now:%Y%m%d}", raw=True).decode().strip() != "1"
-    except Exception:
-        return True
 
 
 def is_working_time(now):
-    if now.weekday() >= 5:
-        return False
-    try:  # производственный календарь: 1 — выходной
-        day = http(f"https://isdayoff.ru/{now:%Y%m%d}", raw=True).decode().strip()
-        if day == "1":
-            return False
-    except Exception:
-        pass
-    t = (now.hour, now.minute)
-    return WORK_START <= t <= WORK_END
+    now = now.astimezone(MSK) if now.tzinfo is not None else now
+    return is_workday(now) and WORK_START <= (now.hour, now.minute) <= WORK_END
 
 
 def parse(ts):
@@ -603,14 +615,17 @@ def parse_iso(ts):
 def main():
     now_utc = datetime.now(timezone.utc)
     now = now_utc.astimezone(MSK)
+    workday = is_workday(now)
+    if not workday:
+        print(f"{now:%d.%m.%Y %H:%M} МСК: нерабочий или неподтверждённый день — проверки пропущены")
+        return
     try:  # кэш посчитанных минут по запускам (до подсчёта минут)
         _st = json.load(open(STATE_FILE))
         if _st.get("billed_month") == now.strftime("%Y-%m") + "/v3":
             BILLED.update(_st.get("billed", {}))
     except Exception:
         pass
-    working = is_working_time(now)
-    workday = is_workday(now)
+    working = WORK_START <= (now.hour, now.minute) <= WORK_END
     problems = {}
     run_problems, last_done = check_runs(now_utc, working)
     problems.update(run_problems)
@@ -655,8 +670,7 @@ def main():
         if due or os.environ.get("TEST_ALERT"):
             # 19.11: «Итог дня по поставщикам» по просьбе пользователя больше не присылаем; остальное — как было
             parts = []
-            if is_workday(now):
-                parts.append(prices_line(datetime.now(timezone.utc)))
+            parts.append(prices_line(datetime.now(timezone.utc)))
             ml = minutes_line(datetime.now(timezone.utc), now)
             if ml:
                 parts.append(ml)
